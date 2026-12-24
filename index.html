@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>מסע לחלל</title>
+<link href="https://fonts.googleapis.com/css2?family=Varela+Round&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;overflow:clip;overscroll-behavior:none}
+body{position:fixed;inset:0;direction:ltr}
+body{background:#10183a url(img/bg.webp) center/cover;color:#fff;font-family:"Varela Round",Arial,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0;direction:ltr}
+#stage>*{position:absolute;left:0;top:0}
+img,svg{display:block;width:100%;height:100%;pointer-events:none;-webkit-user-drag:none}
+button{appearance:none;border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;touch-action:none}
+button:focus-visible{outline:6px solid #fff;outline-offset:6px;border-radius:30px}
+.grab{cursor:grab;touch-action:none}
+.in{width:100%;height:100%}
+.shake .in{animation:shake .4s}
+.bob .in{animation:bob 3.2s ease-in-out infinite}
+.pulse .in{animation:pulse 1.3s ease-in-out infinite}
+@keyframes shake{25%{transform:translateX(-14px)}50%{transform:translateX(14px)}75%{transform:translateX(-8px)}}
+@keyframes bob{50%{transform:translateY(-14px)}}
+@keyframes pulse{50%{transform:scale(1.12)}}
+.round{border-radius:50%;background:#2b3f8c;border:5px solid #6f86dc;padding:20px}
+.tile{border-radius:44px;background:#24357c;border:6px solid #5a71cb;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.tile.ok{border-color:#ffe07a;background:#3d53ad}
+.tile.no{opacity:.35}
+.slot{border-radius:50%;border:5px dashed #8ea2ec;background:#1a276099}
+.slot.sq,.ltr{border-radius:26px}
+.slot .in{opacity:.33}
+.ltr{background:#ffe07a;color:#1a2558;display:flex;align-items:center;justify-content:center;font-weight:700;line-height:1;box-shadow:0 8px 0 #c9973a}
+.big{color:#ffe07a;font-weight:700;line-height:1;text-align:center}
+.reset{border-radius:36px;background:#24357c;border:3px solid #5a71cb;overflow:hidden;font-size:28px;direction:rtl;z-index:5}
+.reset .in{display:flex;align-items:center;justify-content:center;background:linear-gradient(#5a71cb,#5a71cb) right/0 100% no-repeat}
+.reset.hold .in{background-size:100% 100%;transition:background-size 2s linear}
+h1{margin:0;font-size:110px;line-height:1.05;text-align:center;direction:rtl}
+@media (prefers-reduced-motion:reduce){.bob .in,.pulse .in{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+{
+const stage=document.getElementById('stage');
+let W=1200,H=800,K=1,P=false,session=0,current=null;
+const STOP={};
+const rnd=(a,b)=>a+Math.random()*(b-a), clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+
+// ---------- screen ----------
+// Everything is laid out on a stage whose short side is 800 units, scaled to the device.
+function fit(){
+  const w=innerWidth,h=innerHeight; P=h>w;
+  if(P){W=800;H=clamp(800*h/w,1050,1750)}else{H=800;W=clamp(800*w/h,1050,1750)}
+  K=Math.min(w/W,h/H);
+  stage.style.width=W+'px';stage.style.height=H+'px';
+  stage.style.transform=`translate(${(w-W*K)/2}px,${(h-H*K)/2}px) scale(${K})`;
+}
+let lastW=0,lastH=0,rt;
+addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{
+  if(Math.abs(innerWidth-lastW)<40&&Math.abs(innerHeight-lastH)<130){return}
+  lastW=innerWidth;lastH=innerHeight;fit();if(current)open(current)},250)});
+const at=e=>{const r=stage.getBoundingClientRect();return{x:(e.clientX-r.left)/K,y:(e.clientY-r.top)/K}};
+
+// ---------- sound ----------
+const voice=new Audio(),clips={};let speaking=null,ac=null;
+function preload(){for(const n of 'sun earth moon mercury venus mars jupiter saturn uranus neptune ball book key star satellite galaxy rocket astro astro0 flame helmet pack gloves boots on_helmet on_pack on_gloves on_boots'.split(' '))new Image().src=`img/${n}.webp`;for(let n=1;n<=75;n++)fetch(`voice/${n}.mp3`).then(r=>r.ok?r.blob():null).then(b=>{if(b)clips[n]=URL.createObjectURL(b)}).catch(()=>{})}
+function hush(){if(speaking){const s=speaking;speaking=null;clearTimeout(s.t);voice.pause();s.res()}}
+function one(n){return new Promise(res=>{
+  hush();const me={res};speaking=me;
+  const end=()=>{if(speaking===me){speaking=null;clearTimeout(me.t);res()}};
+  me.t=setTimeout(end,8000);
+  voice.onended=end;voice.onerror=end;voice.src=clips[n]||`voice/${n}.mp3`;
+  const p=voice.play();if(p)p.catch(()=>setTimeout(end,300))})}
+let sayId=0;
+async function say(...ns){const id=++sayId;for(const n of ns){if(id!==sayId)break;await live(one(n))}}
+function tone(f,t,d,type='sine',v=.12,to){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+t;
+  o.type=type;o.frequency.setValueAtTime(f,s);if(to)o.frequency.exponentialRampToValueAtTime(to,s+d);
+  g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.001,s+d);o.connect(g).connect(ac.destination);o.start(s);o.stop(s+d)}
+const sfx={pop:()=>tone(420,0,.12,'sine',.15,700),good:()=>[523,659,784].forEach((f,i)=>tone(f,i*.09,.3,'triangle',.14)),
+  bad:()=>tone(260,0,.25,'sine',.12,190),win:()=>[523,659,784,1047,1319].forEach((f,i)=>tone(f,i*.11,.45,'triangle',.14)),
+  go:()=>{tone(70,0,2.6,'sawtooth',.13,240);tone(95,0,2.6,'square',.05,330)},thud:()=>tone(130,0,.16,'sine',.2,60)};
+
+// ---------- session: leaving a game cancels everything it was waiting for ----------
+const live=p=>{const s=session;return p.then(v=>{if(s!==session)throw STOP;return v})};
+const wait=ms=>live(new Promise(r=>setTimeout(r,ms)));
+function loop(fn){const s=session;let l=performance.now();const f=t=>{if(s!==session)return;const d=Math.min(.05,(t-l)/1000);l=t;if(fn(d,t/1000)!==false)requestAnimationFrame(f)};requestAnimationFrame(f)}
+
+// ---------- sprites ----------
+const img=n=>`<img src="img/${n}" alt="" draggable="false">`;
+const pic=n=>img(n+'.webp');
+function put(html,x,y,w,h=w,cls='',tag='div'){
+  const e=document.createElement(tag);e.className=cls;e.innerHTML=`<div class="in">${html}</div>`;
+  e.style.width=w+'px';e.style.height=h+'px';Object.assign(e,{x,y,w,h,r:0,s:1});stage.append(e);pos(e);return e}
+function pos(e,x=e.x,y=e.y,r=e.r,s=e.s){Object.assign(e,{x,y,r,s});e.style.transform=`translate(${x-e.w/2}px,${y-e.h/2}px) rotate(${r}deg) scale(${s})`}
+function to(e,o,ms=350){const a={x:e.x,y:e.y,r:e.r,s:e.s},b={...a,...o},t0=performance.now();e.tw=t0;
+  return live(new Promise(res=>{const f=t=>{if(e.tw!==t0||!e.isConnected)return res();
+    const k=clamp((t-t0)/ms,0,1),q=1-(1-k)**3;pos(e,a.x+(b.x-a.x)*q,a.y+(b.y-a.y)*q,a.r+(b.r-a.r)*q,a.s+(b.s-a.s)*q);k<1?requestAnimationFrame(f):res()};requestAnimationFrame(f)}))}
+function shake(e){e.classList.remove('shake');void e.offsetWidth;e.classList.add('shake')}
+function drag(e,{down,move,up}){
+  e.classList.add('grab');let id=null,ox=0,oy=0;
+  e.addEventListener('pointerdown',v=>{if(e.locked||id!==null)return;id=v.pointerId;try{e.setPointerCapture(id)}catch(_){}
+    e.tw=0;const p=at(v);ox=e.x-p.x;oy=e.y-p.y;e.style.zIndex=50;sfx.pop();down&&down(p)});
+  e.addEventListener('pointermove',v=>{if(v.pointerId!==id)return;const p=at(v);move?move(p,p.x+ox,p.y+oy):pos(e,clamp(p.x+ox,0,W),clamp(p.y+oy,0,H))});
+  const end=v=>{if(v.pointerId!==id)return;id=null;e.style.zIndex='';up&&up(at(v))};
+  e.addEventListener('pointerup',end);e.addEventListener('pointercancel',end)}
+const tap=(e,f)=>e.addEventListener('click',f);
+function burst(x,y,n=10){for(let i=0;i<n;i++){const s=put(pic('star'),x,y,rnd(34,70));s.style.pointerEvents='none';s.style.zIndex=60;const a=rnd(0,6.28),d=rnd(110,280);
+  to(s,{x:x+Math.cos(a)*d,y:y+Math.sin(a)*d,r:rnd(-200,200),s:.1},rnd(600,1100)).then(()=>s.remove()).catch(()=>{})}}
+
+// ---------- drawn icons ----------
+const svg=(b,v='0 0 100 100')=>`<svg viewBox="${v}">${b}</svg>`;
+const I={
+  home:svg('<path d="M12 52 50 18l38 34" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 52v32h20V64h12v20h20V52L50 30z" fill="#fff"/>'),
+  ear:svg('<path d="M14 38h18l24-20v64L32 62H14z" fill="#fff"/><path d="M68 36q12 14 0 28M80 24q22 26 0 52" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/>'),
+  hand:svg('<path d="M38 8c6 0 9 4 9 9v27l4-1c5-1 8 1 9 5 5-2 9 0 10 4 6-1 10 2 10 8v16c0 13-9 20-22 20-11 0-17-4-22-12L20 62c-4-7 3-13 9-8V17c0-5 3-9 9-9z" fill="#fff" stroke="#1a2558" stroke-width="4" stroke-linejoin="round"/>'),
+  yes:svg('<circle cx="50" cy="50" r="42" fill="#3fbf7f"/><path d="M28 52l15 16 30-34" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>'),
+  no:svg('<circle cx="50" cy="50" r="42" fill="#e8534f"/><path d="M33 33l34 34M67 33 33 67" stroke="#fff" stroke-width="12" stroke-linecap="round"/>'),
+  play:svg('<circle cx="50" cy="50" r="46" fill="#ffe07a"/><path d="M40 28v44l34-22z" fill="#1a2558" stroke="#1a2558" stroke-width="6" stroke-linejoin="round"/>'),
+  fuel:svg('<path d="M34 20h30l14 14v52a6 6 0 0 1-6 6H22a6 6 0 0 1-6-6V38z" fill="#e8534f"/><path d="M64 20l14 14v52a6 6 0 0 1-6 6h-8z" fill="#b93b3c"/><path d="M30 20V9h28v11" fill="none" stroke="#b93b3c" stroke-width="7"/><path d="M66 12l18 12-6 8-16-10z" fill="#ffd25e"/><path d="M42 42c12 12 15 18 15 25a14 14 0 0 1-28 0c0-6 4-9 6-14 4 4 6 4 7-11z" fill="#ffd25e"/>'),
+  water:svg('<path d="M22 14h56l-8 74a5 5 0 0 1-5 4H35a5 5 0 0 1-5-4z" fill="#dff3ff" opacity=".55"/><path d="M26 38q12-7 24 0t24 0l-5 48a5 5 0 0 1-5 4H36a5 5 0 0 1-5-4z" fill="#4ab3f4"/><path d="M34 46l3 34" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".7"/>'),
+  btn:svg('<ellipse cx="50" cy="62" rx="46" ry="30" fill="#8b98c9"/><ellipse cx="50" cy="56" rx="46" ry="30" fill="#c9d2f2"/><path d="M18 46v8a32 20 0 0 0 64 0v-8z" fill="#b8322f"/><ellipse cx="50" cy="45" rx="32" ry="20" fill="#f0524d"/><ellipse cx="42" cy="38" rx="14" ry="6" fill="#ff9b92"/>')
+};
+const skyDay=svg('<rect width="100" height="100" fill="#6ec5f7"/><path d="M0 78q25-14 50-4t50-6v32H0z" fill="#5fb75a"/><path d="M10 40q2-9 11-7 6-9 14 0 9-1 8 7z" fill="#fff"/>')+`<div style="position:absolute;right:8%;top:8%;width:44%">${pic('sun')}</div>`;
+const skyNight=svg('<rect width="100" height="100" fill="#141c4b"/><path d="M0 78q25-14 50-4t50-6v32H0z" fill="#1f4a4c"/><g fill="#fff"><circle cx="14" cy="18" r="2"/><circle cx="36" cy="34" r="1.6"/><circle cx="24" cy="52" r="1.8"/><circle cx="48" cy="12" r="1.7"/><circle cx="88" cy="56" r="1.8"/><circle cx="60" cy="58" r="1.4"/></g>')+`<div style="position:absolute;right:12%;top:10%;width:34%">${pic('moon')}</div>`;
+const sky=h=>`<div style="position:relative;width:100%;height:100%">${h}</div>`;
+
+// ---------- shared game parts ----------
+let prompt=null,hint=null,touched=0,nags=0;
+addEventListener('pointerdown',()=>{touched=performance.now();nags=0;document.querySelectorAll('.hand').forEach(e=>e.remove())},true);
+const NAME={mercury:51,venus:52,earth:53,mars:54,jupiter:55,saturn:56,uranus:57,neptune:58,sun:59,moon:60};
+const again=()=>prompt?say(...[].concat(prompt)).catch(()=>{}):0;
+function clear(){stage.replaceChildren();prompt=null;hint=null;
+  const h=put(I.home,72,72,104,104,'round','button');h.setAttribute('aria-label','מפה');h.style.zIndex=70;tap(h,()=>open('map'))}
+function listen(n,x=W-72,now=n){prompt=n;touched=performance.now();nags=0;
+  document.querySelectorAll('.ear').forEach(e=>e.remove());
+  const b=put(I.ear,x,72,104,104,'round ear','button');b.setAttribute('aria-label','שמעי שוב');b.style.zIndex=70;tap(b,()=>{again();hint&&hint()});return say(...[].concat(now))}
+setInterval(()=>{if(!current||current==='map'||speaking||nags>2||performance.now()-touched<9000)return;
+  touched=performance.now();nags++;hint&&hint();if(nags===2)again()},1000);
+function hand(x1,y1,x2,y2){document.querySelectorAll('.hand').forEach(e=>e.remove());
+  const h=put(I.hand,x1+30,y1+50,120,120,'hand');h.style.pointerEvents='none';h.style.zIndex=80;
+  (async()=>{for(let i=0;i<2&&h.isConnected;i++){pos(h,x1+30,y1+50);await wait(350);await to(h,{x:x2+30,y:y2+50},1100);await wait(350)}h.remove()})().catch(()=>{})}
+function hands(es){document.querySelectorAll('.hand').forEach(e=>e.remove());const h=put(I.hand,es[0].x+30,es[0].y+50,120,120,'hand');h.style.pointerEvents='none';h.style.zIndex=80;
+  (async()=>{for(const e of es){if(!h.isConnected)return;await to(h,{x:e.x+30,y:e.y+50},450);await to(h,{s:.8},130);await to(h,{s:1},130);await wait(250)}h.remove()})().catch(()=>{})}
+async function win(){sfx.win();const h=P?H*.4:H*.58;const g=put(pic('astro'),W/2,H+h,h*.734,h,'bob');to(g,{y:H*.54},700).catch(()=>{});for(let i=0;i<4;i++)burst(rnd(W*.2,W*.8),rnd(H*.25,H*.7),8);await say(22);await wait(300)}
+
+// Pick one picture out of a few. Resolves with the chosen tile once it is the right one.
+function choose(tiles,right,{top=H*.5,onWrong}={}){return live(new Promise(res=>{
+  let done=false;const n=tiles.length,s=Math.min((W-60)/n-30,H*.5,380);
+  const es=tiles.map((h,i)=>{const e=put(h,W/2+(i-(n-1)/2)*(s+30),top,s,s,'tile','button');
+    tap(e,()=>{if(done||e.off)return;if(i===right){done=true;e.classList.add('ok');sfx.good();burst(e.x,e.y);res(e)}
+      else{e.off=true;e.classList.add('no');shake(e);sfx.bad();onWrong?onWrong():say(21).catch(()=>{})}});return e});
+  hint=()=>hands(es)}))}
+async function ask(n,tiles,right){clear();listen(n).catch(()=>{});await choose(tiles,right,{top:H*.54});await say(20)}
+const pad=(h,p=12)=>`<div style="width:100%;height:100%;padding:${p}%">${h}</div>`;
+
+// Drag things into their places. things:[{id,html}]  slots:[{id,x,y,w}]  tray:[{x,y}]
+function place({things,slots,tray,size,ghost,cls='',square,onPlace}){return live(new Promise(res=>{
+  const ss=slots.map(s=>{const g=things.find(t=>t.id===s.id);const e=put(ghost&&g?g.html:'',s.x,s.y,s.w,s.w,'slot'+(square?' sq':''));
+    e.style.fontSize=s.w*.7+'px';e.id_=s.id;return e});
+  let left=ss.length;const spots=shuffle(tray);
+  const es=things.map((t,i)=>{const e=put(t.html,spots[i].x,spots[i].y,size,size,cls);e.home={x:spots[i].x,y:spots[i].y};e.dataset.id=t.id;e.style.fontSize=size*.7+'px';
+    drag(e,{up:()=>{
+      const near=ss.filter(s=>!s.full).map(s=>[Math.hypot(s.x-e.x,s.y-e.y),s]).sort((a,b)=>a[0]-b[0])[0];
+      if(near&&near[0]<Math.max(near[1].w,size)*.72){const s=near[1];
+        if(s.id_===t.id){s.full=true;e.locked=true;e.classList.remove('grab');s.style.visibility='hidden';sfx.good();
+          to(e,{x:s.x,y:s.y,s:s.w/size},220).catch(()=>{});burst(s.x,s.y,6);
+          const said=onPlace&&onPlace(t);if(--left===0)Promise.resolve(said).then(()=>wait(500)).then(()=>res(es)).catch(()=>{});return}
+        shake(e);sfx.bad();say(21).catch(()=>{})}
+      to(e,e.home).catch(()=>{})}});return e});
+  hint=()=>{const s=ss.find(s=>!s.full),e=s&&es.find(e=>!e.locked&&e.dataset.id===String(s.id_));if(e)hand(e.x,e.y,s.x,s.y)};
+  setTimeout(()=>{if(es[0].isConnected&&performance.now()-touched>1200)hint()},1800)}))}
+
+// ---------- moon drawing: her own moon picture, lit by the right amount ----------
+const mi={};for(const n of['mfull','mnew']){mi[n]=new Image();mi[n].src=`img/${n}.png`}
+const ready=Promise.all(Object.values(mi).map(i=>i.decode().catch(()=>{})));
+// e: 0 = new, PI = full, on to 2PI. The right side lights first, as seen from Israel.
+function phase(c,e){const g=c.getContext('2d'),r=c.width/2;g.clearRect(0,0,r*2,r*2);g.drawImage(mi.mnew,0,0,r*2,r*2);
+  e=((e%(2*Math.PI))+2*Math.PI)%(2*Math.PI);const f=e>Math.PI,a=f?2*Math.PI-e:e,k=Math.cos(a);if(a<.05)return;
+  g.save();g.translate(r,r);if(f)g.scale(-1,1);g.beginPath();g.arc(0,0,r,-Math.PI/2,Math.PI/2);g.ellipse(0,0,Math.abs(k)*r,r,0,Math.PI/2,-Math.PI/2,k>0);
+  if(f)g.scale(-1,1);g.clip();g.drawImage(mi.mfull,-r,-r,r*2,r*2);g.restore()}
+function moonAt(e){const c=document.createElement('canvas');c.width=c.height=300;phase(c,e);return`<img src="${c.toDataURL()}" alt="" draggable="false">`}
+
+// ---------- 1. day and night ----------
+async function dayNight(){
+  clear();const R=P?200:Math.min(205,W*.17),cx=P?W*.4:W*.55,cy=P?H*.62:H*.54;
+  const sx=P?W-20:W-40,sy=cy;put(pic('sun'),sx,sy,P?300:360);
+  const e=put(pic('earth'),cx,cy,R*2);
+  const sh=put('',cx,cy,R*2);sh.style.cssText+='border-radius:50%;pointer-events:none;background:linear-gradient(90deg,#050a28e0 0 42%,#050a2800 58%)';
+  const girl=put(pic('astro'),0,0,106,144);girl.style.pointerEvents='none';
+  const vx=P?W*.28:W*.17,vy=P?H*.24:H*.4,vs=P?300:Math.min(300,W*.25);
+  const view=put(sky(`<div style="position:absolute;inset:0">${skyNight}</div><div class="day" style="position:absolute;inset:0">${skyDay}</div>`),vx,vy,vs,vs,'tile');view.style.borderRadius='50%';
+  const day=view.querySelector('.day');
+  const goal=put('',P?W*.72:vx,P?vy:vy+vs*.5+125,190,190,'tile pulse');
+  let a=-95,last=0;
+  const draw=()=>{const t=a*Math.PI/180;pos(e,cx,cy,a+95);pos(girl,cx+Math.cos(t)*(R+58),cy+Math.sin(t)*(R+58),a+90);day.style.opacity=clamp(Math.cos(t)*1.6+.5,0,1)};
+  draw();const ang=p=>Math.atan2(p.y-cy,p.x-cx)*180/Math.PI;let turning=false;
+  drag(e,{down:p=>{turning=true;last=ang(p)},move:p=>{const n=ang(p);a+=((n-last+540)%360)-180;last=n;draw()},up:()=>turning=false});
+  hint=()=>hand(cx,cy-R*.7,cx+R*.8,cy+R*.2);
+  const goals=[1,-1,1,-1];
+  const reach=g=>live(new Promise(res=>{goal.querySelector('.in').innerHTML=sky(g>0?skyDay:skyNight);let hold=0;
+    loop(d=>{hold=Math.cos(a*Math.PI/180)*g>.55?hold+d:0;if(hold>.45){sfx.good();burst(girl.x,girl.y);res();return false}})}));
+  let first=true;listen(30).then(()=>hint&&!turning&&hint()).catch(()=>{});
+  for(const g of goals){await reach(g);if(first){first=false;await say(20,7)}else if(g===goals[3])await say(6);else await wait(350)}
+  await ask(31,[sky(skyDay),sky(skyNight)],1);
+  await ask(32,[sky(skyNight),sky(skyDay)],0);
+}
+
+// ---------- 2. moon ----------
+async function moonGame(){
+  await live(ready);clear();
+  const cx=P?W*.4:W*.62,cy=P?H*.67:H*.52,R=P?235:Math.min(250,W*.2);
+  const ring=put('',cx,cy,R*2);ring.style.cssText+='border-radius:50%;border:4px dashed #6f86dc';
+  put(pic('sun'),W-10,cy,P?230:300);put(pic('earth'),cx,cy,190);
+  const m=put(moonAt(Math.PI/2),0,0,116);
+  const vs=P?320:Math.min(300,W*.25),vx=P?W*.3:W*.19,vy=P?H*.25:H*.4;
+  const v=put('<canvas width="400" height="400" style="width:100%;height:100%;display:block"></canvas>',vx,vy,vs);const c=v.querySelector('canvas');
+  const goal=put('',P?W*.74:vx,P?vy:vy+vs*.5+115,170,170,'pulse');
+  let e=.9;const draw=()=>{pos(m,cx+Math.cos(e)*R,cy-Math.sin(e)*R);phase(c,e)};draw();
+  drag(m,{move:p=>{e=Math.atan2(cy-p.y,p.x-cx);draw()}});
+  hint=()=>hand(m.x,m.y,cx-R,cy);
+  const lit=x=>(1-Math.cos(x))/2;
+  const reach=t=>live(new Promise(res=>{goal.querySelector('.in').innerHTML=moonAt(t);let hold=0;
+    loop(d=>{hold=Math.abs(lit(e)-lit(t))<.09?hold+d:0;if(hold>.5){sfx.good();burst(vx,vy);res();return false}})}));
+  listen([8,70]).then(()=>hint&&hint()).catch(()=>{});
+  await reach(Math.PI);await say(36);await reach(Math.PI/2);await say(35);await reach(0);await say(34);
+  // put four moons in order, right to left; the second time only the first one is given
+  const ph=[0,Math.PI*.3,Math.PI/2,Math.PI].map((x,i)=>({id:'m'+i,html:moonAt(x)}));
+  for(const round of[0,1]){
+    clear();listen(33,W-72,round?[]:33).catch(()=>{});
+    const w=Math.min(190,(W-80)/4-20),x=i=>W/2+(1.5-i)*(w+24);
+    const slots=ph.map((p,i)=>({id:p.id,x:x(i),y:H*.38,w}));
+    if(round)put(ph[0].html,x(0),H*.38,w);
+    await place({things:round?ph.slice(1):ph,slots:round?slots.slice(1):slots,tray:(round?[0,1,2]:[0,1,2,3]).map(i=>({x:round?W/2+(1-i)*(w+24):x(i),y:H*.74})),size:w,ghost:!round});
+    if(!round)await say(20)}
+}
+
+// ---------- 3. solar system ----------
+const PL=['mercury','venus','earth','mars','jupiter','saturn','uranus','neptune'],FACT={mercury:38,venus:39,earth:11,mars:12,jupiter:13,saturn:56,uranus:57,neptune:58};
+async function solar(){
+  const w=P?Math.min(118,(H-250)/8-6):Math.min(134,(W-240)/8-8);
+  const sp=i=>P?{x:W-110,y:235+(i+.5)*(H-255)/8}:{x:W-215-(i+.5)*(W-235)/8,y:H*.38};
+  const sun=P?{x:W-110,y:40}:{x:W-30,y:H*.38};
+  const board=()=>{clear();
+    const rs=PL.map((_,i)=>{const p=sp(i);return Math.hypot(p.x-sun.x,p.y-sun.y)});
+    const o=put(`<svg viewBox="0 0 ${W} ${H}">${rs.map(r=>`<circle cx="${sun.x}" cy="${sun.y}" r="${r}" fill="none" stroke="#7d92e4" stroke-opacity=".35" stroke-width="3"/>`).join('')}</svg>`,W/2,H/2,W,H);o.style.pointerEvents='none';
+    put(pic('sun'),sun.x,sun.y,P?260:320)};
+  const T=PL.map(n=>({id:n,html:pic(n)}));
+  const tray=n=>Array.from({length:n},(_,i)=>P?{x:130+(i%2)*200+(i%4>1?30:0),y:H*.3+Math.floor(i/2)*170}:{x:W/2+(i-(n-1)/2)*Math.min(150,(W-60)/n),y:H*.77+(i%2?38:-28)});
+  board();listen(37,P?200:W-72).catch(()=>{});
+  await place({things:T,slots:PL.map((n,i)=>({id:n,...sp(i),w})),tray:tray(8),size:w,ghost:true,onPlace:t=>FACT[t.id]?say(FACT[t.id]):0});
+  await say(10);
+  // some planets slip out of place: which goes where?
+  for(const n of[2,3]){
+    board();const gone=shuffle(PL).slice(0,n);const all=PL.map((p,i)=>{const q=sp(i);return put(pic(p),q.x,q.y,w)});
+    await wait(1900);all.forEach((e,i)=>{if(gone.includes(PL[i])){shake(e);to(e,{y:H+150,x:P?200:e.x},700).then(()=>e.remove()).catch(()=>{})}});sfx.bad();await wait(800);listen(71,P?200:W-72,n===2?71:[]).catch(()=>{});
+    await place({things:T.filter(t=>gone.includes(t.id)),slots:PL.map((p,i)=>({id:p,...sp(i),w})).filter(s=>gone.includes(s.id)),tray:tray(n),size:w,onPlace:t=>say(NAME[t.id])})}
+}
+
+// ---------- 4. sizes ----------
+async function sizes(){
+  const real={moon:.27,mercury:.38,mars:.53,earth:1,jupiter:11.2,sun:109};
+  const rounds=[['moon','earth','jupiter',13],['mercury','earth','mars',20],['earth','sun','jupiter',41]];
+  for(const [i,r] of rounds.entries()){
+    clear();const best=r.slice(0,3).sort((a,b)=>real[b]-real[a])[0],s=Math.min(230,W/3-30),big=best==='sun'?Math.min(620,H*.8):best==='earth'?330:470;
+    listen(40,W-72,i?[]:40).catch(()=>{});
+    const es=shuffle(r.slice(0,3)).map((n,k)=>{const e=put(pic(n),W/2+(k-1)*(s+30),H*.52,s,s,'','button');e.n=n;return e});
+    const shrink=e=>to(e,{s:Math.max(big*real[e.n]/real[best],7)/s},700);
+    await live(new Promise(res=>{hint=()=>hands(es);let done=false;
+      es.forEach(e=>tap(e,()=>{if(done||e.off)return;e.off=true;
+        if(e.n!==best){sfx.bad();shrink(e).catch(()=>{});say(NAME[e.n],21).catch(()=>{});return}
+        done=true;sfx.good();e.style.zIndex=1;to(e,{x:W/2,y:H*.54,s:big/s},900).catch(()=>{});
+        es.filter(o=>o!==e).forEach((o,k)=>{const d=big/2+70;o.style.zIndex=2;to(o,{x:clamp(W/2+(k?d:-d),50,W-50),y:H*.54+big*.32,s:Math.max(big*real[o.n]/real[best],7)/s},900).catch(()=>{})});res()}))}));
+    await say(NAME[best],r[3]);await wait(1100)}
+  clear();listen(69).catch(()=>{});const o=['moon','earth','jupiter','sun'],ws=P?[80,130,200,290]:[90,150,230,340];let x=W/2+(ws.reduce((a,b)=>a+b)+(P?10:60)*3)/2;
+  const slots=o.map((n,i)=>{x-=ws[i]/2;const q={id:n,x,y:H*.52-ws[i]/2,w:ws[i]};x-=ws[i]/2+(P?10:60);return q});
+  await place({things:o.map(n=>({id:n,html:pic(n)})),slots,tray:[0,1,2,3].map(i=>({x:W/2+(i-1.5)*180,y:H*.8})),size:150,onPlace:t=>say(NAME[t.id])});
+}
+
+// ---------- 5. dress the astronaut ----------
+async function suit(){
+  clear();const h=P?Math.min(820,H*.6):700,w=h*558/760,ax=P?W*.5:W*.36,ay=P?H*.4:H*.53;
+  put(pic('astro0'),ax,ay,w,h);
+  const px=(x,y)=>({x:ax-w/2+(x-236)/580*w,y:ay-h/2+(y-121)/790*h});
+  const parts={helmet:[[505,200]],pack:[[365,420],[370,590]],gloves:[[280,630],[760,280]],boots:[[320,825],[495,860]]},ks=Object.keys(parts);
+  const s=P?165:175;let left=4;listen(42).catch(()=>{});
+  await live(new Promise(res=>{
+    const es=shuffle(ks).map((k,i)=>{const e=put(pic(k),P?W/2+(i-1.5)*188:W*.72+(i%2)*200,P?H*.87:H*.36+Math.floor(i/2)*230,s);e.home={x:e.x,y:e.y};e.dataset.id=k;
+      drag(e,{up:()=>{const c=px(505,520);
+        if(Math.abs(e.x-c.x)<w*.62&&Math.abs(e.y-c.y)<h*.6){e.locked=true;const t=px(...parts[k][0]);sfx.good();
+          to(e,{x:t.x,y:t.y,s:.5},260).then(()=>{e.remove();const o=put(pic('on_'+k),ax,ay,w,h);o.style.pointerEvents='none';parts[k].forEach(q=>{const z=px(...q);burst(z.x,z.y,5)});
+            left--;const v=say({pack:65,helmet:66,gloves:67,boots:68}[k]);if(!left)v.then(()=>wait(900)).then(res).catch(()=>{})}).catch(()=>{})}
+        else to(e,e.home).catch(()=>{})}});return e});
+    hint=()=>{const e=es.find(e=>e.isConnected&&!e.locked);if(e){const t=px(...parts[e.dataset.id][0]);hand(e.x,e.y,t.x,t.y)}}}));
+  await ask(44,[pad(I.yes),pad(I.no)],1);
+  clear();put(pic('astro'),W/2,H*.52,H*.42*.734,H*.42,'bob');await say(14,15);
+}
+
+// ---------- 6. falling and floating ----------
+async function floating(){
+  clear();
+  const land=P?{x:0,y:H*.55,w:W,h:H*.45}:{x:0,y:0,w:W*.42,h:H};
+  const g=put(`<svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect width="100" height="100" fill="#6ec5f7"/><path d="M0 84q30-6 60-2t40-2v20H0z" fill="#5fb75a"/><path d="M0 93q40-5 100 0v7H0z" fill="#479a49"/></svg>`,land.x+land.w/2,land.y+land.h/2,land.w,land.h);
+  g.style.cssText+='overflow:hidden;pointer-events:none;border-radius:'+(P?'60px 60px 0 0':'0 60px 60px 0');
+  stage.prepend(g);
+  const S=P?{x0:0,x1:W,y0:0,y1:land.y}:{x0:land.w,x1:W,y0:0,y1:H};
+  const girl=put(pic('astro'),(S.x0+S.x1)/2,(S.y0+S.y1)/2,190,259,'bob');girl.style.pointerEvents='none';
+  const floor=land.y+land.h*.9,names=['ball','book','key'];
+  const inSpace=o=>P?o.y<land.y:o.x>land.w;
+  const os=names.map((n,i)=>{const o=put(pic(n),land.x+land.w*(i+.5)/3,land.y+(P?20:150),P?160:Math.min(150,land.w/3-6));Object.assign(o,{vx:0,vy:0,held:false,seen:false,dataset_:n,spin:rnd(-14,14)});o.dataset.id=n;
+    let l;drag(o,{down:()=>{o.held=true;o.vx=o.vy=0;l=null},
+      move:(p,x,y)=>{const t=performance.now();if(l&&t>l.t){const d=(t-l.t)/1000;o.vx=.7*o.vx+.3*(x-l.x)/d;o.vy=.7*o.vy+.3*(y-l.y)/d}l={x,y,t};pos(o,clamp(x,0,W),clamp(y,0,H))},
+      up:()=>{o.held=false;if(inSpace(o)){const v=Math.hypot(o.vx,o.vy),k=v>240?240/v:v<40?0:1;o.vx=k?o.vx*k:rnd(-45,45);o.vy=k?o.vy*k:-50;o.seen=true;sfx.good()}else o.vx=clamp(o.vx,-250,250)}});return o});
+  loop(d=>{for(const o of os){if(o.held)continue;const r=o.w/2;
+    if(o.seen&&inSpace(o)){o.x+=o.vx*d;o.y+=o.vy*d;
+      if(o.x<S.x0+r){o.x=S.x0+r;o.vx=Math.abs(o.vx)}if(o.x>S.x1-r){o.x=S.x1-r;o.vx=-Math.abs(o.vx)}if(o.y<S.y0+r){o.y=S.y0+r;o.vy=Math.abs(o.vy)}if(o.y>S.y1-r){o.y=S.y1-r;o.vy=-Math.abs(o.vy)}
+      o.r+=o.spin*d}
+    else{o.vy+=1700*d;o.y+=o.vy*d;o.x=clamp(o.x+o.vx*d,land.x+r,land.x+land.w-r);
+      if(o.y>floor-r*.75){o.y=floor-r*.75;if(o.vy>160)sfx.thud();o.vy=o.vy>160?-o.vy*.38:0;o.vx*=.6}}
+    pos(o)}});
+  hint=()=>{const o=os.find(o=>!inSpace(o));if(o)hand(o.x,o.y,(S.x0+S.x1)/2+(P?170:120),(S.y0+S.y1)/2)};
+  listen(45).then(()=>hint&&hint()).catch(()=>{});
+  await live(new Promise(res=>loop(()=>{if(os.every(o=>!o.held&&o.seen&&inSpace(o))){res();return false}})));
+  await wait(1800);await say(18);await wait(2500);
+  const arrow='<path d="M50 60v28M38 77l12 13 12-13" fill="none" stroke="#1a2558" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>';
+  const wav='<path d="M20 76q10-10 20 0t20 0 20 0M28 88q8-7 15 0t15 0 15 0" fill="none" stroke="#9fd6ff" stroke-width="5" stroke-linecap="round"/>';
+  const ball=t=>`<div style="position:absolute;left:32%;top:${t}%;width:36%;height:36%">${pic('ball')}</div>`;
+  await ask(46,[sky(svg('<rect width="100" height="100" fill="#6ec5f7"/><path d="M0 92h100v8H0z" fill="#5fb75a"/>'+arrow)+ball(16)),sky(svg('<rect width="100" height="100" fill="#141c4b"/><g fill="#fff"><circle cx="14" cy="18" r="2"/><circle cx="86" cy="26" r="2"/><circle cx="80" cy="58" r="1.6"/></g>'+wav)+ball(24))],1);
+}
+
+// ---------- 7. rocket ----------
+async function rocket(){
+  await ask(49,[pad(I.water),pad(I.fuel),pad(pic('ball'))],1);await say(50);
+  clear();const rx=W/2,ry=H*.45,rh=Math.min(480,H*.55),rw=rh*372/746;
+  const ground=put(`<svg viewBox="0 0 100 20" preserveAspectRatio="none"><path d="M0 8q50-9 100 0v12H0z" fill="#4a5a9e"/><path d="M0 14q50-6 100 0v6H0z" fill="#38467f"/></svg>`,W/2,H-90,W,180);
+  const fl=put(pic('flame'),rx,ry+rh*.62,rw*.5,rh*.5);fl.style.opacity=0;
+  const rk=put(pic('rocket'),rx,ry,rw,rh);
+  const tank=put('<div style="position:relative;width:100%;height:100%;border:6px solid #fff;border-radius:30px;overflow:hidden;background:#1a2558"><div class="f" style="position:absolute;left:0;right:0;bottom:0;height:6%;background:#ffb23e"></div></div>',rx-rw*.5-(P?90:130),ry+30,70,rh*.7);
+  const f=tank.querySelector('.f');
+  // fuel: three cans
+  let cans=0;await live(new Promise(res=>{const cs=[0,1,2].map(i=>{const c=put(I.fuel,P?W/2+(i-1)*190:W*.72+(i%2)*170,P?H*.88:H*.3+i*165,150);c.home={x:c.x,y:c.y};c.dataset.id='can';
+      drag(c,{up:()=>{if(Math.abs(c.x-rk.x)<rw*.9&&Math.abs(c.y-rk.y)<rh*.6){c.locked=true;sfx.good();to(c,{x:rk.x,y:rk.y+rh*.2,s:.1},300).then(()=>c.remove()).catch(()=>{});cans++;f.style.transition='height .6s';f.style.height=cans*33.4+'%';if(cans===3)res()}else to(c,c.home).catch(()=>{})}});return c});
+    hint=()=>{const c=cs.find(c=>!c.locked);if(c)hand(c.x,c.y,rk.x,rk.y)};hint();listen(72).catch(()=>{})}));
+  await wait(700);
+  const b=put(I.btn,P?W/2:W*.8,P?H*.88:H*.7,220,220,'pulse','button');hint=()=>hand(b.x,b.y+30,b.x,b.y);listen(47).catch(()=>{});
+  await live(new Promise(res=>b.addEventListener('click',res,{once:true})));sfx.pop();b.remove();hint=null;prompt=null;
+  const num=put('',P?W*.8:W*.76,H*.4,260,260,'big');num.style.fontSize='240px';
+  const cd=say(48);for(const [t,n] of[[300,3],[750,2],[850,1]]){await wait(t);num.querySelector('.in').textContent=n;shake(num)}
+  await wait(1050);num.remove();fl.style.opacity=1;sfx.go();
+  loop((d,t)=>{fl.isConnected&&pos(fl,rk.x,rk.y+rk.h*rk.s*.66,0,rk.s*(1+Math.sin(t*30)*.07))});
+  to(ground,{y:H+400},2200).catch(()=>{});to(tank,{y:H+600},2200).catch(()=>{});
+  await to(rk,{y:H*.3},1300);await cd;await to(rk,{y:H*.7,s:.42},900);
+  // fly and collect stars
+  rk.locked=true;let tx=W/2,got=0;const need=15,things=[];
+  const bar=put('',W/2,72,W-340,44);bar.style.cssText+='border-radius:22px;border:5px solid #fff;overflow:hidden;background:#1a2558';bar.innerHTML='<div style="height:100%;width:0;background:#ffe07a;transition:width .3s"></div>';
+  const area=put('',W/2,H/2,W,H);area.style.zIndex=40;area.style.touchAction='none';
+  for(const n of['pointerdown','pointermove'])area.addEventListener(n,v=>{if(n==='pointerdown'||v.buttons||v.pointerType==='mouse')tx=clamp(at(v).x,80,W-80)});
+  hint=()=>hand(rk.x,rk.y,rk.x>W/2?W*.2:W*.8,rk.y);hint();listen(73).catch(()=>{});
+  const deco=shuffle(['mars','saturn','neptune','uranus','jupiter','satellite']);let next=0,nd=1.5;
+  await live(new Promise(res=>loop(d=>{
+    pos(rk,rk.x+(tx-rk.x)*Math.min(1,d*7),H*.7,clamp((tx-rk.x)*.08,-18,18));
+    if((next-=d)<0){next=.75;const s=put(pic('star'),rnd(90,W-90),-60,100);s.style.zIndex=5;things.push(s);s.v=rnd(260,340);s.star=1}
+    if((nd-=d)<0&&deco.length){nd=3.4;const q=put(pic(deco.pop()),rnd(100,W-100),-140,rnd(180,260));stage.prepend(q);q.v=120;things.push(q)}
+    for(const s of things.slice()){pos(s,s.x,s.y+s.v*d,s.star?s.r+40*d:0);
+      if(s.star&&Math.abs(s.x-rk.x)<110&&Math.abs(s.y-rk.y)<130){got++;sfx.good();burst(s.x,s.y,5);bar.firstChild.style.width=got/need*100+'%';s.remove();things.splice(things.indexOf(s),1);if(got>=need){res();return false}}
+      else if(s.y>H+200){s.remove();things.splice(things.indexOf(s),1)}}})));
+  hint=null;await to(rk,{y:-300,r:0},1000);
+}
+
+// ---------- 8. first letters ----------
+const L=[['ש','sun',23,'שמש',59],['י','moon',24,'ירח',60],['כ','star',25,'כוכב',61],['ט','rocket',26,'טיל',62],['ח','galaxy',27,'חלל',63],['ל','satellite',28,'לוויין',64]];
+const fitPic=n=>`<img src="img/${n}.webp" alt="" draggable="false" style="object-fit:contain;padding:8%">`;
+const letter=c=>`<div class="ltr" style="width:100%;height:100%">${c}</div>`;
+async function letters(){
+  let first=true;
+  for(const t of shuffle(L)){clear();const o=shuffle([t,...shuffle(L.filter(x=>x!==t)).slice(0,2)]);
+    const big=put(letter(t[0]),W/2,H*.27,210);big.style.fontSize='160px';
+    listen(19,W-72,first?19:[]).catch(()=>{});first=false;
+    await choose(o.map(x=>fitPic(x[1])),o.indexOf(t),{top:H*.68});await say(t[2]);await wait(250)}
+  await say(20);
+  // the other way round: which letter does the picture start with?
+  for(const [i,t] of shuffle(L).slice(0,4).entries()){clear();const o=shuffle([t,...shuffle(L.filter(x=>x!==t)).slice(0,2)]);
+    put(fitPic(t[1]),W/2,H*.28,Math.min(320,H*.38));listen([74,t[4]],W-72,i?t[4]:[74,t[4]]).catch(()=>{});
+    const s=Math.min((W-60)/3-30,H*.5,380);
+    await choose(o.map(x=>`<div class="ltr" style="width:100%;height:100%;font-size:${s*.62}px">${x[0]}</div>`),o.indexOf(t),{top:H*.7,onWrong:()=>say(21,t[4]).catch(()=>{})});await say(t[2]);await wait(250)}
+}
+
+// ---------- 9. build words ----------
+async function words(){
+  const order=[L[0],L[3],L[4],L[1],L[2],L[5]];
+  for(const [k,t] of order.entries()){clear();const cs=[...t[3]],n=cs.length,w=Math.min(150,(W-60)/n-14);
+    const p=put(fitPic(t[1]),W/2,H*.24,Math.min(290,H*.34));
+    listen([75,t[4]],W-72,k?t[4]:[75,t[4]]).catch(()=>{});const th=cs.map(c=>({id:c,html:letter(c)}));
+    if(k>2)shuffle('אבמרנה'.split('').filter(c=>!cs.includes(c))).slice(0,k>4?0:2).forEach(c=>th.push({id:c,html:letter(c)}));
+    const m=th.length;
+    await place({things:th,slots:cs.map((c,i)=>({id:c,x:W/2+((n-1)/2-i)*(w+14),y:H*.55,w})),tray:th.map((_,i)=>({x:W/2+(i-(m-1)/2)*Math.min(w+26,(W-50)/m),y:H*.83})),size:Math.min(w,(W-50)/m-8),ghost:true,square:true});
+    burst(p.x,p.y,12);await say(t[2]);await wait(400)}
+}
+
+// ---------- map ----------
+const shade='<div style="position:absolute;inset:0;border-radius:50%;background:linear-gradient(90deg,#050a28e0 0 42%,#050a2800 58%)"></div>';
+const GAMES={
+  day:[dayNight,sky(pic('earth')+shade)],moon:[moonGame,pic('moon')],rocket:[rocket,fitPic('rocket')],
+  solar:[solar,fitPic('saturn')],float:[floating,fitPic('astro')],letters:[letters,pad(`<div class="ltr" style="width:100%;height:100%;font-size:110px">ש</div>`,14)],
+  sizes:[sizes,pic('jupiter')],suit:[suit,fitPic('helmet')],words:[words,fitPic('galaxy')+'<div class="word" dir="rtl" style="position:absolute;inset:auto 0 0;display:flex;gap:6px;justify-content:center;font-size:44px">'+['א','ב','ג'].map(c=>`<div class="ltr" style="width:58px;height:58px;border-radius:14px;box-shadow:0 4px 0 #c9973a">${c}</div>`).join('')+'</div>']};
+let done={};try{done=JSON.parse(localStorage.getItem('space-done')||'{}')||{}}catch(_){}
+const keep=()=>{try{localStorage.setItem('space-done',JSON.stringify(done))}catch(_){}};
+let greeted=false;
+async function map(){
+  stage.replaceChildren();prompt=hint=null;
+  const ids=Object.keys(GAMES),spots=P?ids.map((_,i)=>({x:W*(1/6+(i%3)/3),y:H*(.2+Math.floor(i/3)*.3)+(i%3===1?-50:20)})):
+    ids.map((_,i)=>({x:i<5?W*(.1+i*.2):W*(.2+(i-5)*.2),y:i<5?H*.29+(i%2?34:-24):H*.72+(i%2?-24:24)}));
+  const s=P?205:Math.min(205,W*.155);
+  const l=put(`<svg viewBox="0 0 ${W} ${H}"><polyline points="${(P?ids.map((_,i)=>{const r=Math.floor(i/3);return r%2?r*3+2-i%3:i}):[0,1,2,3,4,8,7,6,5]).map(i=>spots[i].x+','+spots[i].y).join(' ')}" fill="none" stroke="#ffe07a" stroke-opacity=".45" stroke-width="7" stroke-dasharray="2 26" stroke-linecap="round" stroke-linejoin="round"/></svg>`,W/2,H/2,W,H);l.style.pointerEvents='none';
+  const nx=ids.find(i=>!done[i]);
+  ids.forEach((id,i)=>{const e=put(GAMES[id][1],spots[i].x,spots[i].y,s,s,id===nx?'pulse':'','button');e.dataset.id=id;e.querySelector('.in').style.position='relative';tap(e,()=>{sfx.pop();open(id)});
+    for(let k=0,n=Math.min(done[id]||0,3);k<n;k++)put(pic('star'),e.x+(k-(n-1)/2)*62,e.y+s/2+28,64).style.pointerEvents='none'});
+  if(!greeted){greeted=true;await say(1)}
+  else if(!nx&&!done.all){done.all=1;keep();sfx.win();for(let i=0;i<6;i++)burst(rnd(W*.1,W*.9),rnd(H*.2,H*.8),9);await say(29)}
+}
+async function open(id){session++;hush();current=id;touched=performance.now();
+  try{if(id==='map')return await map();await GAMES[id][0]();clear();await win();done[id]=(done[id]||0)+1;keep();open('map')}
+  catch(e){if(e!==STOP)console.error(e)}}
+
+// ---------- start: the first tap also unlocks sound ----------
+preload();fit();lastW=innerWidth;lastH=innerHeight;
+{const t=put('<h1>מסע לחלל</h1>',W/2,H*.15,W,130);
+ put(pic('earth'),P?W*.22:W*.16,H*.72,P?330:380);put(pic('saturn'),P?W*.78:W*.84,H*(P?.32:.38),P?300:340,undefined,'bob');
+ const h=P?H*.4:H*.5;put(pic('astro'),W/2+(P?60:0),H*.5,h*.734,h,'bob');
+ const b=put(I.play,P?W*.72:W*.8,H*.82,200,200,'pulse','button');b.setAttribute('aria-label','התחילי');
+ // for the parent: hold for two seconds to clear the stars (a tap does nothing, so a child will not do it by accident)
+ if(Object.keys(done).length){const z=put('<span>לאיפוס הכוכבים: לחיצה ארוכה</span>',W/2,H-44,470,72,'reset','button');let t;const off=()=>{clearTimeout(t);z.classList.remove('hold')};
+  z.addEventListener('pointerdown',()=>{z.classList.add('hold');t=setTimeout(()=>{done={};keep();z.classList.remove('hold');z.querySelector('span').textContent='הכוכבים אופסו';z.disabled=true},2000)});
+  for(const n of['pointerup','pointerleave','pointercancel'])z.addEventListener(n,off);z.addEventListener('contextmenu',e=>e.preventDefault());z.addEventListener('click',e=>e.stopPropagation())}
+ const go=e=>{if(e&&e.target.closest&&e.target.closest('.reset'))return;removeEventListener('click',go);try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(_){}sfx.pop();open('map')};
+ addEventListener('click',go)}
+}
+</script>
+</body>
+</html>
