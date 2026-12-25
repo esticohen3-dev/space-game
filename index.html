@@ -67,7 +67,7 @@ const at=e=>{const r=stage.getBoundingClientRect();return{x:(e.clientX-r.left)/K
 
 // ---------- sound ----------
 const voice=new Audio(),clips={};let speaking=null,ac=null;
-function preload(){for(const n of 'sun earth moon mercury venus mars jupiter saturn uranus neptune ball book key star satellite galaxy rocket astro astro0 flame helmet pack gloves boots on_helmet on_pack on_gloves on_boots'.split(' '))new Image().src=`img/${n}.webp`;for(let n=1;n<=75;n++)fetch(`voice/${n}.mp3`).then(r=>r.ok?r.blob():null).then(b=>{if(b)clips[n]=URL.createObjectURL(b)}).catch(()=>{})}
+function preload(){for(const n of 'sun earth moon mercury venus mars jupiter saturn uranus neptune ball book key star satellite galaxy rocket astro astro0 flame helmet pack gloves boots on_helmet on_pack on_gloves on_boots'.split(' '))new Image().src=`img/${n}.webp`;for(let n=1;n<=77;n++)fetch(`voice/${n}.mp3`).then(r=>r.ok?r.blob():null).then(b=>{if(b)clips[n]=URL.createObjectURL(b)}).catch(()=>{})}
 function hush(){if(speaking){const s=speaking;speaking=null;clearTimeout(s.t);voice.pause();s.res()}}
 function one(n){return new Promise(res=>{
   hush();const me={res};speaking=me;
@@ -194,17 +194,26 @@ async function dayNight(){
   const vx=P?W*.28:W*.17,vy=P?H*.24:H*.4,vs=P?300:Math.min(300,W*.25);
   const view=put(sky(`<div style="position:absolute;inset:0">${skyNight}</div><div class="day" style="position:absolute;inset:0">${skyDay}</div>`),vx,vy,vs,vs,'tile');view.style.borderRadius='50%';
   const day=view.querySelector('.day');
-  const goal=put('',P?W*.72:vx,P?vy:vy+vs*.5+125,190,190,'tile pulse');
-  let a=-95,last=0;
+  // a white arrow on the globe shows that it turns; a glowing arc shows where to bring the astronaut
+  const arrow=put(svg('<path d="M22 62A32 32 0 1 1 78 62" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M66 58l13 8 5-15" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>'),cx,cy,R*1.7,R*1.7,'pulse');arrow.style.pointerEvents='none';
+  const goal=put(svg(`<path d="M${50+45*Math.cos(.95)} ${50-45*Math.sin(.95)}A45 45 0 0 1 ${50+45*Math.cos(.95)} ${50+45*Math.sin(.95)}" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/>`),cx,cy,(R+58)/.45,(R+58)/.45);
+  goal.style.cssText+='pointer-events:none;opacity:0;transition:opacity .4s';girl.style.zIndex=3;
+  let a=-95,last=0,turned=0;
   const draw=()=>{const t=a*Math.PI/180;pos(e,cx,cy,a+95);pos(girl,cx+Math.cos(t)*(R+58),cy+Math.sin(t)*(R+58),a+90);day.style.opacity=clamp(Math.cos(t)*1.6+.5,0,1)};
   draw();const ang=p=>Math.atan2(p.y-cy,p.x-cx)*180/Math.PI;let turning=false;
-  drag(e,{down:p=>{turning=true;last=ang(p)},move:p=>{const n=ang(p);a+=((n-last+540)%360)-180;last=n;draw()},up:()=>turning=false});
+  drag(e,{down:p=>{turning=true;last=ang(p)},move:p=>{const n=ang(p);const q=((n-last+540)%360)-180;a+=q;turned+=Math.abs(q);last=n;draw()},up:()=>turning=false});
   hint=()=>hand(cx,cy-R*.7,cx+R*.8,cy+R*.2);
-  const goals=[1,-1,1,-1];
-  const reach=g=>live(new Promise(res=>{goal.querySelector('.in').innerHTML=sky(g>0?skyDay:skyNight);let hold=0;
-    loop(d=>{hold=Math.cos(a*Math.PI/180)*g>.55?hold+d:0;if(hold>.45){sfx.good();burst(girl.x,girl.y);res();return false}})}));
-  let first=true;listen(30).then(()=>hint&&!turning&&hint()).catch(()=>{});
-  for(const g of goals){await reach(g);if(first){first=false;await say(20,7)}else if(g===goals[3])await say(6);else await wait(350)}
+  const near=g=>Math.cos(a*Math.PI/180)*g;
+  const until=(ok,ms)=>live(new Promise(res=>{let hold=0;loop(d=>{hold=ok()?hold+d*1000:0;if(hold>ms){res();return false}})}));
+  // free play first: turn it around and watch the sky change
+  listen(30).then(()=>hint&&!turning&&hint()).catch(()=>{});
+  await until(()=>turned>300&&near(1)<.3,150);arrow.remove();
+  // then two spoken tasks: bring her to the day side, then to the night side
+  for(const g of[1,-1]){
+    pos(goal,cx,cy,g>0?0:180);goal.style.color=g>0?'#ffe07a':'#9fc4ff';goal.style.opacity=.9;
+    hint=()=>hand(girl.x,girl.y,cx+g*R*.8,cy);
+    listen(g>0?76:77).catch(()=>{});await until(()=>near(g)>.55,450);
+    sfx.good();burst(girl.x,girl.y);goal.style.opacity=0;await say(...(g>0?[20,7]:[20,6]))}
   await ask(31,[sky(skyDay),sky(skyNight)],1);
   await ask(32,[sky(skyNight),sky(skyDay)],0);
 }
@@ -254,7 +263,7 @@ async function solar(){
   await place({things:T,slots:PL.map((n,i)=>({id:n,...sp(i),w})),tray:tray(8),size:w,ghost:true,onPlace:t=>FACT[t.id]?say(FACT[t.id]):0});
   await say(10);
   // some planets slip out of place: which goes where?
-  for(const n of[2,3]){
+  for(const n of[2,3,4,5,6]){
     board();const gone=shuffle(PL).slice(0,n);const all=PL.map((p,i)=>{const q=sp(i);return put(pic(p),q.x,q.y,w)});
     await wait(1900);all.forEach((e,i)=>{if(gone.includes(PL[i])){shake(e);to(e,{y:H+150,x:P?200:e.x},700).then(()=>e.remove()).catch(()=>{})}});sfx.bad();await wait(800);listen(71,P?200:W-72,n===2?71:[]).catch(()=>{});
     await place({things:T.filter(t=>gone.includes(t.id)),slots:PL.map((p,i)=>({id:p,...sp(i),w})).filter(s=>gone.includes(s.id)),tray:tray(n),size:w,onPlace:t=>say(NAME[t.id])})}
@@ -371,7 +380,7 @@ async function rocket(){
 }
 
 // ---------- 8. first letters ----------
-const L=[['ש','sun',23,'שמש',59],['י','moon',24,'ירח',60],['כ','star',25,'כוכב',61],['ט','rocket',26,'טיל',62],['ח','galaxy',27,'חלל',63],['ל','satellite',28,'לוויין',64]];
+const L=[['ש','sun',23,'שמש',59],['י','moon',24,'ירח',60],['כ','star',25,'כוכב',61],['ר','rocket',26,'רקטה',62],['ח','galaxy',27,'חלל',63],['ל','satellite',28,'לוויין',64]];
 const fitPic=n=>`<img src="img/${n}.webp" alt="" draggable="false" style="object-fit:contain;padding:8%">`;
 const letter=c=>`<div class="ltr" style="width:100%;height:100%">${c}</div>`;
 async function letters(){
@@ -390,7 +399,7 @@ async function letters(){
 
 // ---------- 9. build words ----------
 async function words(){
-  const order=[L[0],L[3],L[4],L[1],L[2],L[5]];
+  const order=[L[0],L[4],L[1],L[3],L[2],L[5]];
   for(const [k,t] of order.entries()){clear();const cs=[...t[3]],n=cs.length,w=Math.min(150,(W-60)/n-14);
     const p=put(fitPic(t[1]),W/2,H*.24,Math.min(290,H*.34));
     listen([75,t[4]],W-72,k?t[4]:[75,t[4]]).catch(()=>{});const th=cs.map(c=>({id:c,html:letter(c)}));
